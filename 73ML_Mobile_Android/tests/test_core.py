@@ -61,3 +61,13 @@ def test_99_world_players_ability_and_reload():
         loaded = core.SaveModel().load(p)
         assert len(loaded.players()) == 99
         assert len(loaded.squads()[0][1]['squad_data']['player_list']) == 99
+
+def test_android_saf_uses_java_activity_and_supports_both_directions():
+    source_path = os.path.join(ROOT, "main.py")
+    with open(source_path, "r", encoding="utf-8") as source_file:
+        source = source_file.read()
+    # startActivityForResult is a Java Activity method, not an android.activity module API.
+    assert "activity_obj.startActivityForResult(intent, request_code)" in source
+    assert "activity.startActivityForResult(" not in source
+    assert "resolver.openInputStream(uri)" in source
+    assert "resolver.openOutputStream(uri)" in source
