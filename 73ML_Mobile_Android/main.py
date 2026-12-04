@@ -33,15 +33,15 @@ REQUEST_OPEN = 7301
 REQUEST_SAVE = 7302
 
 # 统一的深色专业界面主题
-BG = (0.025, 0.035, 0.055, 1)
-SURFACE = (0.080, 0.115, 0.165, 1)
-SURFACE_ALT = (0.105, 0.150, 0.215, 1)
-FIELD_BG = (0.125, 0.175, 0.245, 1)
-FIELD_FOCUS = (0.155, 0.220, 0.315, 1)
-TEXT = (0.96, 0.975, 1.0, 1)
-MUTED = (0.76, 0.82, 0.90, 1)
-ACCENT = (0.16, 0.47, 0.86, 1)
-BUTTON_BG = (0.12, 0.19, 0.29, 1)
+BG = (0.040, 0.055, 0.080, 1)
+SURFACE = (0.085, 0.120, 0.175, 1)
+SURFACE_ALT = (0.115, 0.160, 0.230, 1)
+FIELD_BG = (0.145, 0.195, 0.275, 1)
+FIELD_FOCUS = (0.180, 0.255, 0.355, 1)
+TEXT = (0.985, 0.990, 1.0, 1)
+MUTED = (0.84, 0.88, 0.95, 1)
+ACCENT = (0.20, 0.55, 0.96, 1)
+BUTTON_BG = (0.13, 0.19, 0.28, 1)
 
 # Noto Sans SC 随 APK 一起打包；同时兼容部分安卓系统字体路径。
 _FONT_CANDIDATES = (
@@ -202,11 +202,17 @@ class BaseScreen(Screen):
         self.body.add_widget(_button(text, cb, height, color=color))
 
     def add_field(self, hint, text="", **kwargs):
-        w = _field(hint, text, **kwargs)
+        # Keep the field name visible after a value has been entered; placeholder-only
+        # labels disappear as soon as the TextInput contains its default value.
+        label_height = 40 if len(str(hint)) > 30 else 26
+        self.body.add_widget(_label(hint, 12, MUTED, height=label_height, bold=False))
+        w = _field("", text, **kwargs)
         self.body.add_widget(w)
         return w
 
-    def add_spinner(self, values, text, cb=None, height=46):
+    def add_spinner(self, values, text, cb=None, height=46, label=None):
+        if label:
+            self.body.add_widget(_label(label, 12, MUTED, height=26, bold=False))
         s = Spinner(text=text, values=list(values), size_hint_y=None,
                     height=dp(height), background_normal="",
                     background_color=BUTTON_BG, color=TEXT,
@@ -331,14 +337,14 @@ class MobileEditor(App):
 
     def toast(self, title, message):
         # 紧凑、高对比度的弹窗，避免小屏设备上出现大面积空白和低对比度文字。
-        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8))
-        content.add_widget(_label(message, 13, TEXT, height=92, valign="top"))
+        content = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(7))
+        content.add_widget(_label(message, 13, TEXT, height=78, valign="top"))
         popup = Popup(title=title, content=content, size_hint=(.92, None),
-                      height=dp(228), auto_dismiss=True, title_font=UI_FONT,
+                      height=dp(178), auto_dismiss=True, title_font=UI_FONT,
                       title_size=sp(17), title_color=TEXT,
                       background_color=(0.105, 0.15, 0.22, 1),
                       separator_color=ACCENT,
-                      overlay_color=(0.0, 0.0, 0.0, 0.48))
+                      overlay_color=(0.0, 0.0, 0.0, 0.30))
         content.add_widget(_button("确定", popup.dismiss, 44, color=ACCENT))
         popup.open()
 
@@ -659,8 +665,9 @@ class MobileEditor(App):
         if not self.teams:return
         sc.add_label('全新生涯 · 从内置世界数据库选择球队与球员',14,(0.4,0.8,1,1),40)
         sc.add_label('当前数据库：%d支球队 / %d名球员'%(len(self.teams),len(self.catalog_players)),12,height=28)
+        sc.add_label('01 · 球队与生涯信息',15,ACCENT,34)
         default=self.team_labels[0]
-        self.create_team_spinner=sc.add_spinner(self.team_labels,default,self._set_create_team)
+        self.create_team_spinner=sc.add_spinner(self.team_labels,default,self._set_create_team,label='选择联赛与球队')
         self.create_team=self.team_by_label[default]
         self.manager_field=sc.add_field('经理姓名','我的教练')
         self.season_field=sc.add_field('赛季编号','1',input_filter='int')
@@ -669,14 +676,16 @@ class MobileEditor(App):
         self.wallet_field=sc.add_field('经理钱包（欧元）','1000000',input_filter='int')
         self.rating_field=sc.add_field('经理能力 0–99','70',input_filter='int')
         self.include_default=CheckBox(active=False,size_hint_y=None,height=dp(40),color=ACCENT);row=BoxLayout(size_hint_y=None,height=dp(40));row.add_widget(self.include_default);row.add_widget(_label('同时加入所选球队默认阵容',12,height=38));sc.body.add_widget(row)
-        self.club_spinner=sc.add_spinner(self.club_labels,self.club_labels[0],self._set_create_club)
+        sc.add_label('02 · 选择世界球员',15,ACCENT,34)
+        self.club_spinner=sc.add_spinner(self.club_labels,self.club_labels[0],self._set_create_club,label='选择球员所属俱乐部')
         self.create_search=sc.add_field('搜索当前俱乐部球员','')
         self.create_search.bind(text=lambda *_:self._render_create_players())
         self.selected_count=_label('已选 0 人',12,(0.4,0.8,0.6,1),height=28);sc.body.add_widget(self.selected_count)
         sc.add_button('勾选 / 取消当前俱乐部全部球员',self.toggle_current_club)
         self.create_player_list=GridLayout(cols=1,spacing=dp(2),size_hint_y=None);self.create_player_list.bind(minimum_height=self.create_player_list.setter('height'))
         list_scroll=ScrollView(size_hint_y=None,height=dp(330));list_scroll.add_widget(self.create_player_list);sc.body.add_widget(list_scroll)
-        self.custom_players_field=sc.add_field('自定义球员（每行：姓名,位置,年龄,总评,CA,PA,号码）','',multiline=True,height=110)
+        sc.add_label('03 · 自定义球员（可选）',15,ACCENT,34)
+        self.custom_players_field=sc.add_field('每行填写：姓名,位置,年龄,总评,CA,PA,号码','',multiline=True,height=110)
         sc.add_button('创建存档并导出 .imlsave',self.create_save)
         self._render_create_players()
 
@@ -763,8 +772,9 @@ class MobileEditor(App):
             summary.text='候选 %d 人 · 显示 %d 人'%(len(pool),n)
         search.bind(text=render);render()
         fee=sc.add_field('单人转会费（百万欧元）','0');years=sc.add_field('合同年限（1–10）','3',input_filter='int');wage=sc.add_field('周薪（欧元，可留空）','')
-        mode=sc.add_spinner(['real','max'],'real');skills_mode=sc.add_spinner(['template','all','empty'],'template')
-        squads=self.model.squads();squad_labels=['%d | %s'%(i,(row[1] or {}).get('name','阵容槽位')) for i,row in enumerate(squads)];squad_spinner=sc.add_spinner(squad_labels,squad_labels[self.model.signing_squad_index() or 0] if squad_labels else '无阵容')
+        mode=sc.add_spinner(['real','max'],'real',label='球员能力模式')
+        skills_mode=sc.add_spinner(['template','all','empty'],'template',label='技巧设置模式')
+        squads=self.model.squads();squad_labels=['%d | %s'%(i,(row[1] or {}).get('name','阵容槽位')) for i,row in enumerate(squads)];squad_spinner=sc.add_spinner(squad_labels,squad_labels[self.model.signing_squad_index() or 0] if squad_labels else '无阵容',label='加入阵容槽位')
         sc.add_button('签入勾选球员',lambda:self._sign_players(pool,selected,fee.text,years.text,wage.text,mode.text,skills_mode.text,squad_spinner.text,squad_labels))
     def _sign_players(self,pool,selected,fee,years,wage,mode,skills_mode,squad_label,squad_labels):
         try:
