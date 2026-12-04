@@ -5,56 +5,35 @@ on:
   push:
     branches: [main]
     paths:
-      - "73ML_SaveEditor_Android_移植工程.zip"
-      - ".github/workflows/android.yml"
+      - '73ML_Mobile_Android/**'
+      - '.github/workflows/android.yml'
+      - 'README.md'
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-22.04
     timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: 73ML_Mobile_Android
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Extract Android project archive
-        shell: bash
-        run: |
-          if [[ ! -s "73ML_SaveEditor_Android_移植工程.zip" ]]; then
-            echo "::error::Upload 73ML_SaveEditor_Android_移植工程.zip to the repository root first."
-            exit 1
-          fi
-          unzip -o "73ML_SaveEditor_Android_移植工程.zip" -d .
-
-      - name: Verify Android source files
-        shell: bash
-        run: |
-          required=(
-            73ML_Mobile_Android/main.py
-            73ML_Mobile_Android/mobile_core.py
-            73ML_Mobile_Android/buildozer.spec
-            73ML_Mobile_Android/ci/prepare_android_ndk.sh
-            73ML_Mobile_Android/tests/test_core.py
-          )
-          for file in "${required[@]}"; do
-            if [[ ! -s "$file" ]]; then
-              echo "::error::Missing required file: $file"
-              exit 1
-            fi
-          done
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: '3.10'
+          cache: pip
 
       - name: Install Linux build dependencies
         run: |
@@ -71,26 +50,33 @@ jobs:
         shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
+          sdkmanager \
+            'platform-tools' \
+            'platforms;android-35' \
+            'build-tools;35.0.0' \
+            'ndk;25.2.9519653'
           echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDNDK=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
-          echo "ANDROIDAPI=35" >> "$GITHUB_ENV"
-          echo "ANDROIDMINAPI=24" >> "$GITHUB_ENV"
+          echo 'ANDROIDAPI=35' >> "$GITHUB_ENV"
+          echo 'ANDROIDMINAPI=24' >> "$GITHUB_ENV"
 
-      - name: Install Buildozer and test project
-        working-directory: 73ML_Mobile_Android
+      - name: Prepare NDK Clang runtime path for python-for-android
+        shell: bash
+        run: |
+          export ANDROIDNDK="$ANDROID_HOME/ndk/25.2.9519653"
+          ./ci/prepare_android_ndk.sh
+
+      - name: Install Buildozer
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          python -m pip install "buildozer==1.6.0" "Cython==0.29.36" pytest
+          python -m pip install 'buildozer==1.6.0' 'Cython==0.29.36' pytest
+
+      - name: Verify source and core tests
+        run: |
           python -m py_compile main.py mobile_core.py
           pytest -q tests/test_core.py
 
-      - name: Prepare NDK compatibility path
-        working-directory: 73ML_Mobile_Android
-        run: bash ci/prepare_android_ndk.sh
-
-      - name: Build debug APK for ARM64 and ARMv7
-        working-directory: 73ML_Mobile_Android
+      - name: Build debug APK
         shell: bash
         run: |
           set -o pipefail
