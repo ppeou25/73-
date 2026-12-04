@@ -473,7 +473,7 @@ class MobileEditor(App):
                 summary.get('summary_team') or summary.get('world_team') or '当前球队',
                 summary.get('players', 0)))
             self.go('home')
-            self.toast('导入成功', '球队：%s\\n球员：%s 人 · 教练卡：%s 张\\n存档已载入，可以开始修改。' % (
+            self.toast('导入成功', '球队：%s\n球员：%s 人 · 教练卡：%s 张\n存档已载入，可以开始修改。' % (
                 summary.get('summary_team') or summary.get('world_team') or '当前球队',
                 summary.get('players', 0), summary.get('coaches', 0)))
             return True
