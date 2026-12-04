@@ -121,7 +121,7 @@ jobs:
       - name: Verify source and core tests
         run: |
           python -m py_compile main.py mobile_core.py
-          pytest -q tests/test_core.py
+          pytest -q tests
 
       - name: Build debug APK
         shell: bash
