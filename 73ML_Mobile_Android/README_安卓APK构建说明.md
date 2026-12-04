@@ -35,7 +35,7 @@ pytest -q tests/test_core.py
 
 ## GitHub Actions 云端构建
 
-将工程提交到 GitHub 仓库的 `main` 分支后，可在 Actions 页面运行 `Build 73ML Android APK`，也可由 push 自动触发。构建成功后，在对应 workflow run 的 Artifacts 中下载 `73ML-Android-APK-and-build-log`，其中包含 debug APK 和构建日志。
+将工程提交到 GitHub 仓库的 `main` 分支后，可在 Actions 页面运行 `Build 73ML Android APK`，也可由 push 自动触发。构建成功后，在对应 workflow run 的 Artifacts 中下载 `73ML-Android-install-package`，其中包含 debug APK 和构建日志。
 
 构建环境：Ubuntu 22.04、JDK 17、Python 3.10、Android API 35、NDK r25b（25.2.9519653）、NDK API 24、ARM64 + ARM32。构建前会为 NDK 的 `lib64/clang` 目录建立 `lib` 兼容别名，以匹配当前 python-for-android `libthorvg` recipe 的路径查找规则。
 
