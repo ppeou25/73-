@@ -14,8 +14,8 @@ def read_uri_bytes(resolver, uri, jarray_factory, chunk_size=65536):
     if stream is None:
         raise OSError("无法读取所选文件，请检查文件权限或重新选择")
     chunks = []
-    buffer = jarray_factory("b")([0] * chunk_size)
     try:
+        buffer = jarray_factory("b")([0] * chunk_size)
         while True:
             count = int(stream.read(buffer))
             if count < 0:
