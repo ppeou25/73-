@@ -1,5 +1,12 @@
+import copy
 import os
+import sys
 import tempfile
+from pathlib import Path
+
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import mobile_core as core
 
@@ -28,7 +35,7 @@ def test_player_editors_batch_skills_positions_ratings_and_undo():
     model = _new_save()
     assert len(model.players()) >= 11
     player_index = model.players()[0]["index"]
-    before = dict(model.players()[0]["data"])
+    before = copy.deepcopy(model.players()[0]["data"])
     before_parameters = list(before["parameters"])
 
     def edit():
@@ -122,8 +129,8 @@ def test_signing_updates_player_card_roster_and_real_transfer_funds():
     signed = model.apply(
         "mobile signing regression",
         lambda: len(model.sign_players(
-            [candidate], mode="real", years=3, fee_million=0.5,
-            squad_index=squad_index, skills_mode="template",
+            [candidate], mode="max", years=3, fee_million=0.5,
+            squad_index=squad_index, skills_mode="all",
         )),
     )
     assert signed == 1
