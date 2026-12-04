@@ -60,30 +60,43 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Install Android platform and NDK
+      - name: Install Android platform tools
         shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null || test "${PIPESTATUS[1]}" -eq 0
           sdkmanager \
             'platform-tools' \
             'platforms;android-35' \
-            'build-tools;35.0.0' \
-            'ndk;25.2.9519653'
+            'build-tools;35.0.0'
           echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROIDNDK=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
           echo 'ANDROIDAPI=35' >> "$GITHUB_ENV"
           echo 'ANDROIDMINAPI=24' >> "$GITHUB_ENV"
 
-      - name: Prepare NDK Clang runtime path for python-for-android
+      - name: Prepare the exact NDK used by python-for-android
         shell: bash
         run: |
-          export ANDROIDNDK="$ANDROID_HOME/ndk/25.2.9519653"
+          set -euo pipefail
+          BUILDOZER_PLATFORM="$HOME/.buildozer/android/platform"
+          BUILDOZER_NDK="$BUILDOZER_PLATFORM/android-ndk-r25b"
+          if [[ ! -x "$BUILDOZER_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
+            mkdir -p "$BUILDOZER_PLATFORM"
+            curl -fL --retry 3 --retry-delay 2 \
+              https://dl.google.com/android/repository/android-ndk-r25b-linux.zip \
+              -o "$RUNNER_TEMP/android-ndk-r25b-linux.zip"
+            unzip -q "$RUNNER_TEMP/android-ndk-r25b-linux.zip" -d "$BUILDOZER_PLATFORM"
+          fi
+          export ANDROIDNDK="$BUILDOZER_NDK"
           bash ./ci/prepare_android_ndk.sh
-          # Buildozer otherwise downloads a separate NDK under ~/.buildozer,
-          # while the compatibility links above were created in the SDK NDK.
-          # Point Buildozer at the already-prepared SDK NDK.
-          sed -i "/^\\[app\\]$/a android.ndk_path = $ANDROIDNDK" buildozer.spec
-          grep -n "^android.ndk_path" buildozer.spec
+          LLVM="$BUILDOZER_NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          for arch in aarch64 arm; do
+            matches=("$LLVM"/lib/clang/*/lib/linux/"$arch"/libomp.so)
+            if [[ ! -f "${matches[0]}" ]]; then
+              echo "ERROR: python-for-android cannot find libomp.so for $arch in $BUILDOZER_NDK" >&2
+              find "$LLVM" -type f -name libomp.so -print || true
+              exit 1
+            fi
+            echo "Verified python-for-android runtime for $arch: ${matches[0]}"
+          done
 
       - name: Install Buildozer
         run: |
@@ -101,13 +114,41 @@ jobs:
           set -o pipefail
           buildozer -v android debug 2>&1 | tee android-build.log
 
-      - name: Upload APK and build log
+      - name: Package APK for installation
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          if [[ -z "$APK" ]]; then
+            echo "ERROR: build completed but no APK was found in bin/" >&2
+            exit 1
+          fi
+          mkdir -p install-package
+          cp "$APK" install-package/73ML-Android.apk
+          cat > install-package/README.txt <<'EOF'
+          73ML Android SaveEditor
+
+          Installation:
+          1. Extract this ZIP archive.
+          2. Open 73ML-Android.apk on your Android device.
+          3. If Android asks, allow installation from this source.
+          4. Continue the Android installer.
+
+          This is a debug build produced by the project's GitHub Actions workflow.
+          EOF
+          (cd install-package && zip -q -0 ../73ML-Android-install.zip 73ML-Android.apk README.txt)
+          unzip -t 73ML-Android-install.zip
+          ls -lh "$APK" 73ML-Android-install.zip
+
+      - name: Upload APK, install ZIP, and build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: 73ML-Android-APK-and-build-log
+          name: 73ML-Android-install-package
           path: |
             73ML_Mobile_Android/bin/*.apk
+            73ML_Mobile_Android/73ML-Android-install.zip
             73ML_Mobile_Android/android-build.log
           if-no-files-found: warn
           retention-days: 14
