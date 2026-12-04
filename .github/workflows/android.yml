@@ -78,7 +78,7 @@ jobs:
         shell: bash
         run: |
           export ANDROIDNDK="$ANDROID_HOME/ndk/25.2.9519653"
-          ./ci/prepare_android_ndk.sh
+          bash ./ci/prepare_android_ndk.sh
 
       - name: Install Buildozer
         run: |
