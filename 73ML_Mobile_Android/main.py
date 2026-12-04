@@ -27,6 +27,7 @@ from kivy.uix.popup import Popup
 from kivy.uix.widget import Widget
 
 import mobile_core as core
+import android_storage
 
 APP_NAME = "73ML 足球存档修改器"
 REQUEST_OPEN = 7301
@@ -376,6 +377,7 @@ class MobileEditor(App):
                 self._activity_bound = True
 
             request_code = REQUEST_OPEN if is_open else REQUEST_SAVE
+            self.status('正在打开系统文件选择器…')
             activity_obj.startActivityForResult(intent, request_code)
         except Exception as exc:
             if mode == 'save':
@@ -384,57 +386,53 @@ class MobileEditor(App):
             self.toast('文件选择器不可用', '无法启动 Android 系统文件选择器：%s' % exc)
 
     def _on_activity_result(self, request_code, result_code, intent):
+        """python-for-android callback; hand all UI work to Kivy's main thread."""
+        try:
+            request_code = int(request_code)
+        except (TypeError, ValueError):
+            return
+        if request_code not in (REQUEST_OPEN, REQUEST_SAVE):
+            return
+        # Activity.onActivityResult can run on Android's UI thread. Kivy widgets,
+        # popups and screen transitions must only be touched by the Kivy clock.
+        Clock.schedule_once(
+            lambda _dt: self._handle_activity_result(request_code, result_code, intent),
+            0
+        )
+
+    def _handle_activity_result(self, request_code, result_code, intent):
         request_code = int(request_code)
         try:
             from jnius import autoclass, jarray
             Activity = autoclass('android.app.Activity')
 
-            if request_code not in (REQUEST_OPEN, REQUEST_SAVE):
-                return
             if int(result_code) != int(Activity.RESULT_OK):
                 if request_code == REQUEST_SAVE:
                     self._pending_export_model = None
                     self._pending_export_local = None
                 self.status('已取消文件操作')
                 return
-            if intent is None or intent.getData() is None:
-                raise ValueError('系统没有返回有效的文件地址')
+            if intent is None:
+                raise ValueError('系统没有返回文件选择结果')
             uri = intent.getData()
+            if uri is None:
+                raise ValueError('系统没有返回有效的文件地址')
 
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             activity_obj = PythonActivity.mActivity
             resolver = activity_obj.getContentResolver()
 
             if request_code == REQUEST_OPEN:
-                stream = resolver.openInputStream(uri)
-                if stream is None:
-                    raise OSError('无法读取所选文件，请检查文件权限或重新选择')
-                ByteArrayOutputStream = autoclass('java.io.ByteArrayOutputStream')
-                output = ByteArrayOutputStream()
-                buf = jarray('b')([0] * 65536)
-                try:
-                    while True:
-                        n = stream.read(buf)
-                        if n < 0:
-                            break
-                        if n == 0:
-                            continue
-                        output.write(buf, 0, n)
-                finally:
-                    stream.close()
-                    output.close()
-
-                raw = bytes((int(x) & 255) for x in output.toByteArray())
+                self.status('正在读取存档，请稍候…')
+                raw = android_storage.read_uri_bytes(resolver, uri, jarray)
                 if not raw:
                     raise ValueError('所选存档为空')
                 local = os.path.join(self.user_data_dir, 'opened_save.imlsave')
-                temp_local = local + '.tmp'
-                with open(temp_local, 'wb') as f:
-                    f.write(raw)
-                os.replace(temp_local, local)
+                android_storage.atomic_write_bytes(local, raw)
                 self.load_save(local)
 
             elif request_code == REQUEST_SAVE:
+                self.status('正在生成并导出存档…')
                 model = self._pending_export_model
                 local = self._pending_export_local
                 if model is None or not local:
@@ -444,45 +442,45 @@ class MobileEditor(App):
                 if not raw:
                     raise ValueError('生成的导出文件为空')
 
-                stream = resolver.openOutputStream(uri)
-                if stream is None:
-                    raise OSError('无法写入目标文件，请重新选择保存位置')
-                try:
-                    # 分块写入，避免大存档一次性转换成 Java byte[] 时占用过多内存。
-                    chunk_size = 65536
-                    for offset in range(0, len(raw), chunk_size):
-                        chunk = raw[offset:offset + chunk_size]
-                        signed = [b if b < 128 else b - 256 for b in chunk]
-                        arr = jarray('b')(signed)
-                        stream.write(arr, 0, len(chunk))
-                    stream.flush()
-                finally:
-                    stream.close()
+                written = android_storage.write_uri_bytes(resolver, uri, raw, jarray)
+                if written != len(raw):
+                    raise OSError('导出文件写入长度不完整：%s / %s' % (written, len(raw)))
 
                 self._pending_export_model = None
                 self._pending_export_local = None
                 self.model = model
-                self.status('存档导出成功：%s（%s 字节）' % (os.path.basename(local), len(raw)))
+                self.status('存档导出成功：%s（%s 字节）' % (os.path.basename(local), written))
                 self.toast('导出成功', '修改后的 .imlsave 已保存到你选择的位置。建议保留原始存档备份。')
                 self.refresh_home()
         except Exception as exc:
             if request_code == REQUEST_SAVE:
                 self._pending_export_model = None
                 self._pending_export_local = None
-            self.toast('文件操作失败', '%s\n%s' % (exc, traceback.format_exc(limit=2)))
+            self.status('文件操作失败：%s' % exc)
+            self.toast('文件操作失败', str(exc))
 
     def open_save(self):
         self._pick_document('open')
 
     def load_save(self, path):
         try:
+            # Parse into a temporary model first; keep the previous session if validation fails.
             model = core.SaveModel().load(path)
+            summary = model.inspect_summary()
             self.model = model
             self.player_selection.clear()
-            self.status('已载入：%s' % os.path.basename(path))
+            self.status('已导入：%s · %s名球员' % (
+                summary.get('summary_team') or summary.get('world_team') or '当前球队',
+                summary.get('players', 0)))
             self.go('home')
+            self.toast('导入成功', '球队：%s\\n球员：%s 人 · 教练卡：%s 张\\n存档已载入，可以开始修改。' % (
+                summary.get('summary_team') or summary.get('world_team') or '当前球队',
+                summary.get('players', 0), summary.get('coaches', 0)))
+            return True
         except Exception as exc:
+            self.status('导入失败：%s' % exc)
             self.toast('读取失败', str(exc))
+            return False
 
     def undo(self):
         if not self.model:
