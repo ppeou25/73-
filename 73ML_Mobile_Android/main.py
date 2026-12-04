@@ -33,15 +33,15 @@ REQUEST_OPEN = 7301
 REQUEST_SAVE = 7302
 
 # 统一的深色专业界面主题
-BG = (0.035, 0.050, 0.075, 1)
-SURFACE = (0.065, 0.090, 0.130, 1)
-SURFACE_ALT = (0.085, 0.120, 0.175, 1)
-FIELD_BG = (0.095, 0.135, 0.195, 1)
-FIELD_FOCUS = (0.105, 0.165, 0.245, 1)
-TEXT = (0.92, 0.95, 0.99, 1)
-MUTED = (0.60, 0.69, 0.80, 1)
-ACCENT = (0.16, 0.43, 0.78, 1)
-BUTTON_BG = (0.13, 0.21, 0.32, 1)
+BG = (0.025, 0.035, 0.055, 1)
+SURFACE = (0.080, 0.115, 0.165, 1)
+SURFACE_ALT = (0.105, 0.150, 0.215, 1)
+FIELD_BG = (0.125, 0.175, 0.245, 1)
+FIELD_FOCUS = (0.155, 0.220, 0.315, 1)
+TEXT = (0.96, 0.975, 1.0, 1)
+MUTED = (0.76, 0.82, 0.90, 1)
+ACCENT = (0.16, 0.47, 0.86, 1)
+BUTTON_BG = (0.12, 0.19, 0.29, 1)
 
 # Noto Sans SC 随 APK 一起打包；同时兼容部分安卓系统字体路径。
 _FONT_CANDIDATES = (
@@ -222,6 +222,8 @@ class MobileEditor(App):
     def build(self):
         self.title = APP_NAME
         Window.clearcolor = BG
+        # 软键盘弹出时将当前输入框滚动到可见区域，适配小屏安卓设备。
+        Window.softinput_mode = "below_target"
         self.model = None
         self.player_selection = set()
         self.catalog_model = None
@@ -288,7 +290,7 @@ class MobileEditor(App):
             nav_button = _button(title, partial(self.go, name), 42,
                                  color=ACCENT if name == "home" else BUTTON_BG)
             nav_button.size_hint_x = None
-            nav_button.width = dp(68)
+            nav_button.width = dp(62)
             nav.add_widget(nav_button)
             self.nav_buttons[name] = nav_button
         nav_scroll.add_widget(nav)
@@ -328,76 +330,67 @@ class MobileEditor(App):
         self.status_label.text = self._status
 
     def toast(self, title, message):
-        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        content.add_widget(_label(message, 13, MUTED, height=100))
-        popup = Popup(title=title, content=content, size_hint=(.9, .42),
-                      auto_dismiss=True, title_font=UI_FONT, title_size=sp(16),
-                      title_color=TEXT, background_color=SURFACE,
-                      separator_color=ACCENT)
+        # 紧凑、高对比度的弹窗，避免小屏设备上出现大面积空白和低对比度文字。
+        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8))
+        content.add_widget(_label(message, 13, TEXT, height=92, valign="top"))
+        popup = Popup(title=title, content=content, size_hint=(.92, None),
+                      height=dp(228), auto_dismiss=True, title_font=UI_FONT,
+                      title_size=sp(17), title_color=TEXT,
+                      background_color=(0.105, 0.15, 0.22, 1),
+                      separator_color=ACCENT,
+                      overlay_color=(0.0, 0.0, 0.0, 0.48))
         content.add_widget(_button("确定", popup.dismiss, 44, color=ACCENT))
         popup.open()
 
-    # Android Storage Access Framework. Files are copied into the private app area before parsing.
-    # python-for-android's android.activity module exposes bind/unbind events, but it
-    # does NOT expose startActivityForResult(). Launch the Intent on PythonActivity.mActivity.
+    # Android Storage Access Framework. The event observer is android.activity;
+    # launching the picker must be done on the actual Android Activity instance.
     def _pick_document(self, mode):
-        if mode not in ("open", "save"):
-            raise ValueError("Unsupported document picker mode: %s" % mode)
         try:
             from android import activity
-            from jnius import autoclass
-
+            from jnius import autoclass, cast
             Intent = autoclass('android.content.Intent')
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
-            activity_obj = PythonActivity.mActivity
-            if activity_obj is None:
-                raise RuntimeError("Android 当前 Activity 尚未就绪")
+            current_activity = cast('android.app.Activity', PythonActivity.mActivity)
 
-            if mode == "open":
-                intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                request_code = REQUEST_OPEN
-                intent.setType('*/*')
+            if mode not in ('open', 'save'):
+                raise ValueError('不支持的文件操作：%s' % mode)
+
+            is_open = mode == 'open'
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT if is_open else Intent.ACTION_CREATE_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType('*/*' if is_open else 'application/octet-stream')
+            if is_open:
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             else:
-                intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                request_code = REQUEST_SAVE
-                intent.setType('application/octet-stream')
-                intent.putExtra(Intent.EXTRA_TITLE, '73ML_modified.imlsave')
                 intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                intent.putExtra(Intent.EXTRA_TITLE, '73ML_modified.imlsave')
 
-            intent.addCategory(Intent.CATEGORY_OPENABLE)
             if not self._activity_bound:
                 activity.bind(on_activity_result=self._on_activity_result)
                 self._activity_bound = True
 
-            # Important: startActivityForResult belongs to the Java Activity instance,
-            # not the android.activity Python event module.
-            activity_obj.startActivityForResult(intent, request_code)
+            request_code = REQUEST_OPEN if is_open else REQUEST_SAVE
+            current_activity.startActivityForResult(intent, request_code)
         except Exception as exc:
-            if mode == "save":
-                self._pending_export_model = None
-                self._pending_export_local = None
-            self.toast('文件选择器不可用', 'Android 文件选择器启动失败：%s' % exc)
+            self.toast('文件选择器不可用', '无法启动 Android 系统文件选择器：%s' % exc)
 
     def _on_activity_result(self, request_code, result_code, intent):
         request_code = int(request_code)
-        if request_code not in (REQUEST_OPEN, REQUEST_SAVE):
-            return
-
         try:
             from jnius import autoclass, jarray
-
             Activity = autoclass('android.app.Activity')
-            if intent is None or int(result_code) != int(Activity.RESULT_OK):
+
+            if request_code not in (REQUEST_OPEN, REQUEST_SAVE):
+                return
+            if int(result_code) != int(Activity.RESULT_OK):
                 if request_code == REQUEST_SAVE:
                     self._pending_export_model = None
                     self._pending_export_local = None
                 self.status('已取消文件操作')
                 return
-
+            if intent is None or intent.getData() is None:
+                raise ValueError('系统没有返回有效的文件地址')
             uri = intent.getData()
-            if uri is None:
-                raise RuntimeError("系统文件选择器没有返回有效文件地址")
 
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             activity_obj = PythonActivity.mActivity
@@ -406,50 +399,53 @@ class MobileEditor(App):
             if request_code == REQUEST_OPEN:
                 stream = resolver.openInputStream(uri)
                 if stream is None:
-                    raise IOError("无法读取所选存档，请重新选择文件")
+                    raise OSError('无法读取所选文件，请检查文件权限或重新选择')
                 ByteArrayOutputStream = autoclass('java.io.ByteArrayOutputStream')
                 output = ByteArrayOutputStream()
-                buf = jarray('b')([0] * 16384)
+                buf = jarray('b')([0] * 65536)
                 try:
                     while True:
-                        count = stream.read(buf)
-                        if count <= 0:
+                        n = stream.read(buf)
+                        if n < 0:
                             break
-                        output.write(buf, 0, count)
+                        if n == 0:
+                            continue
+                        output.write(buf, 0, n)
                 finally:
                     stream.close()
+                    output.close()
 
-                raw = bytes((int(value) & 0xFF) for value in output.toByteArray())
-                output.close()
+                raw = bytes((int(x) & 255) for x in output.toByteArray())
                 if not raw:
-                    raise ValueError("所选文件为空")
+                    raise ValueError('所选存档为空')
                 local = os.path.join(self.user_data_dir, 'opened_save.imlsave')
-                with open(local, 'wb') as target:
-                    target.write(raw)
+                temp_local = local + '.tmp'
+                with open(temp_local, 'wb') as f:
+                    f.write(raw)
+                os.replace(temp_local, local)
                 self.load_save(local)
 
             elif request_code == REQUEST_SAVE:
-                if self._pending_export_model is None or not self._pending_export_local:
-                    raise RuntimeError("没有待导出的存档，请返回后重新点击保存")
-
                 model = self._pending_export_model
                 local = self._pending_export_local
+                if model is None or not local:
+                    raise RuntimeError('没有待导出的存档，请重新点击“保存 / 导出”')
                 model.save(local)
                 raw = Path(local).read_bytes()
                 if not raw:
-                    raise ValueError("生成的存档文件为空，已取消导出")
+                    raise ValueError('生成的导出文件为空')
 
-                stream = resolver.openOutputStream(uri)
+                stream = resolver.openOutputStream(uri, 'w')
                 if stream is None:
-                    raise IOError("无法写入所选位置，请更换文件夹后重试")
+                    raise OSError('无法写入目标文件，请重新选择保存位置')
                 try:
-                    # Write in chunks to avoid passing a very large byte array through JNI.
-                    chunk_size = 32768
+                    # 分块写入，避免大存档一次性转换成 Java byte[] 时占用过多内存。
+                    chunk_size = 65536
                     for offset in range(0, len(raw), chunk_size):
                         chunk = raw[offset:offset + chunk_size]
-                        signed = [value if value < 128 else value - 256 for value in chunk]
-                        array = jarray('b')(signed)
-                        stream.write(array, 0, len(chunk))
+                        signed = [b if b < 128 else b - 256 for b in chunk]
+                        arr = jarray('b')(signed)
+                        stream.write(arr, 0, len(chunk))
                     stream.flush()
                 finally:
                     stream.close()
@@ -457,10 +453,9 @@ class MobileEditor(App):
                 self._pending_export_model = None
                 self._pending_export_local = None
                 self.model = model
-                self.status('存档导出成功：%s 字节' % len(raw))
-                self.toast('导出成功', '修改后的 .imlsave 已写入所选位置（%s 字节）。' % len(raw))
+                self.status('存档导出成功：%s（%s 字节）' % (os.path.basename(local), len(raw)))
+                self.toast('导出成功', '修改后的 .imlsave 已保存到你选择的位置。建议保留原始存档备份。')
                 self.refresh_home()
-
         except Exception as exc:
             if request_code == REQUEST_SAVE:
                 self._pending_export_model = None
