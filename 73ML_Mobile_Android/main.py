@@ -338,65 +338,133 @@ class MobileEditor(App):
         popup.open()
 
     # Android Storage Access Framework. Files are copied into the private app area before parsing.
+    # python-for-android's android.activity module exposes bind/unbind events, but it
+    # does NOT expose startActivityForResult(). Launch the Intent on PythonActivity.mActivity.
     def _pick_document(self, mode):
+        if mode not in ("open", "save"):
+            raise ValueError("Unsupported document picker mode: %s" % mode)
         try:
             from android import activity
             from jnius import autoclass
+
             Intent = autoclass('android.content.Intent')
-            intent = Intent(Intent.ACTION_OPEN_DOCUMENT if mode == 'open' else Intent.ACTION_CREATE_DOCUMENT)
-            intent.addCategory(Intent.CATEGORY_OPENABLE)
-            intent.setType('*/*' if mode == 'open' else 'application/octet-stream')
-            if mode == 'save':
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            activity_obj = PythonActivity.mActivity
+            if activity_obj is None:
+                raise RuntimeError("Android 当前 Activity 尚未就绪")
+
+            if mode == "open":
+                intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                request_code = REQUEST_OPEN
+                intent.setType('*/*')
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            else:
+                intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                request_code = REQUEST_SAVE
+                intent.setType('application/octet-stream')
                 intent.putExtra(Intent.EXTRA_TITLE, '73ML_modified.imlsave')
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
             if not self._activity_bound:
                 activity.bind(on_activity_result=self._on_activity_result)
                 self._activity_bound = True
-            activity.startActivityForResult(intent, REQUEST_OPEN if mode == 'open' else REQUEST_SAVE)
+
+            # Important: startActivityForResult belongs to the Java Activity instance,
+            # not the android.activity Python event module.
+            activity_obj.startActivityForResult(intent, request_code)
         except Exception as exc:
+            if mode == "save":
+                self._pending_export_model = None
+                self._pending_export_local = None
             self.toast('文件选择器不可用', 'Android 文件选择器启动失败：%s' % exc)
 
     def _on_activity_result(self, request_code, result_code, intent):
+        request_code = int(request_code)
+        if request_code not in (REQUEST_OPEN, REQUEST_SAVE):
+            return
+
         try:
             from jnius import autoclass, jarray
+
             Activity = autoclass('android.app.Activity')
             if intent is None or int(result_code) != int(Activity.RESULT_OK):
+                if request_code == REQUEST_SAVE:
+                    self._pending_export_model = None
+                    self._pending_export_local = None
+                self.status('已取消文件操作')
                 return
+
             uri = intent.getData()
-            activity_obj = autoclass('org.kivy.android.PythonActivity').mActivity
+            if uri is None:
+                raise RuntimeError("系统文件选择器没有返回有效文件地址")
+
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            activity_obj = PythonActivity.mActivity
             resolver = activity_obj.getContentResolver()
+
             if request_code == REQUEST_OPEN:
                 stream = resolver.openInputStream(uri)
+                if stream is None:
+                    raise IOError("无法读取所选存档，请重新选择文件")
                 ByteArrayOutputStream = autoclass('java.io.ByteArrayOutputStream')
                 output = ByteArrayOutputStream()
                 buf = jarray('b')([0] * 16384)
-                while True:
-                    n = stream.read(buf)
-                    if n <= 0: break
-                    output.write(buf, 0, n)
-                stream.close()
-                raw = bytes((int(x) & 255) for x in output.toByteArray())
+                try:
+                    while True:
+                        count = stream.read(buf)
+                        if count <= 0:
+                            break
+                        output.write(buf, 0, count)
+                finally:
+                    stream.close()
+
+                raw = bytes((int(value) & 0xFF) for value in output.toByteArray())
+                output.close()
+                if not raw:
+                    raise ValueError("所选文件为空")
                 local = os.path.join(self.user_data_dir, 'opened_save.imlsave')
-                with open(local, 'wb') as f: f.write(raw)
+                with open(local, 'wb') as target:
+                    target.write(raw)
                 self.load_save(local)
+
             elif request_code == REQUEST_SAVE:
-                if not self._pending_export_model:
-                    return
+                if self._pending_export_model is None or not self._pending_export_local:
+                    raise RuntimeError("没有待导出的存档，请返回后重新点击保存")
+
                 model = self._pending_export_model
                 local = self._pending_export_local
                 model.save(local)
                 raw = Path(local).read_bytes()
+                if not raw:
+                    raise ValueError("生成的存档文件为空，已取消导出")
+
                 stream = resolver.openOutputStream(uri)
-                signed = [b if b < 128 else b - 256 for b in raw]
-                arr = jarray('b')(signed)
-                stream.write(arr, 0, len(raw))
-                stream.flush(); stream.close()
+                if stream is None:
+                    raise IOError("无法写入所选位置，请更换文件夹后重试")
+                try:
+                    # Write in chunks to avoid passing a very large byte array through JNI.
+                    chunk_size = 32768
+                    for offset in range(0, len(raw), chunk_size):
+                        chunk = raw[offset:offset + chunk_size]
+                        signed = [value if value < 128 else value - 256 for value in chunk]
+                        array = jarray('b')(signed)
+                        stream.write(array, 0, len(chunk))
+                    stream.flush()
+                finally:
+                    stream.close()
+
                 self._pending_export_model = None
                 self._pending_export_local = None
                 self.model = model
-                self.status('存档已导出并完成本地校验：%s' % len(raw))
-                self.toast('保存成功', '修改后的 .imlsave 已导出。建议保留原始存档备份。')
+                self.status('存档导出成功：%s 字节' % len(raw))
+                self.toast('导出成功', '修改后的 .imlsave 已写入所选位置（%s 字节）。' % len(raw))
                 self.refresh_home()
+
         except Exception as exc:
+            if request_code == REQUEST_SAVE:
+                self._pending_export_model = None
+                self._pending_export_local = None
             self.toast('文件操作失败', '%s\n%s' % (exc, traceback.format_exc(limit=2)))
 
     def open_save(self):
@@ -428,7 +496,8 @@ class MobileEditor(App):
 
     def save_save(self):
         if self.model is None:
-            self.toast('没有存档', '请先打开或创建存档。'); return
+            self.toast('没有存档', '请先打开或创建存档。')
+            return
         local = os.path.join(self.user_data_dir, 'export_ready.imlsave')
         self._pending_export_model = self.model
         self._pending_export_local = local
