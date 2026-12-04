@@ -63,7 +63,7 @@ jobs:
       - name: Install Android platform and NDK
         shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null
+          yes | sdkmanager --licenses >/dev/null || test "${PIPESTATUS[1]}" -eq 0
           sdkmanager \
             'platform-tools' \
             'platforms;android-35' \
