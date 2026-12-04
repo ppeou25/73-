@@ -350,7 +350,7 @@ class MobileEditor(App):
             from jnius import autoclass, cast
             Intent = autoclass('android.content.Intent')
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
-            current_activity = cast('android.app.Activity', PythonActivity.mActivity)
+            activity_obj = cast('android.app.Activity', PythonActivity.mActivity)
 
             if mode not in ('open', 'save'):
                 raise ValueError('不支持的文件操作：%s' % mode)
@@ -370,8 +370,11 @@ class MobileEditor(App):
                 self._activity_bound = True
 
             request_code = REQUEST_OPEN if is_open else REQUEST_SAVE
-            current_activity.startActivityForResult(intent, request_code)
+            activity_obj.startActivityForResult(intent, request_code)
         except Exception as exc:
+            if mode == 'save':
+                self._pending_export_model = None
+                self._pending_export_local = None
             self.toast('文件选择器不可用', '无法启动 Android 系统文件选择器：%s' % exc)
 
     def _on_activity_result(self, request_code, result_code, intent):
@@ -435,7 +438,7 @@ class MobileEditor(App):
                 if not raw:
                     raise ValueError('生成的导出文件为空')
 
-                stream = resolver.openOutputStream(uri, 'w')
+                stream = resolver.openOutputStream(uri)
                 if stream is None:
                     raise OSError('无法写入目标文件，请重新选择保存位置')
                 try:
