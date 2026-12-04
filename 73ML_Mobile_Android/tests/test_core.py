@@ -62,12 +62,18 @@ def test_99_world_players_ability_and_reload():
         assert len(loaded.players()) == 99
         assert len(loaded.squads()[0][1]['squad_data']['player_list']) == 99
 
-def test_android_saf_uses_java_activity_and_supports_both_directions():
+def test_android_saf_uses_java_activity_and_dispatches_callbacks():
     source_path = os.path.join(ROOT, "main.py")
     with open(source_path, "r", encoding="utf-8") as source_file:
         source = source_file.read()
+    storage_path = os.path.join(ROOT, "android_storage.py")
+    with open(storage_path, "r", encoding="utf-8") as storage_file:
+        storage = storage_file.read()
     # startActivityForResult is a Java Activity method, not an android.activity module API.
     assert "activity_obj.startActivityForResult(intent, request_code)" in source
     assert "activity.startActivityForResult(" not in source
-    assert "resolver.openInputStream(uri)" in source
-    assert "resolver.openOutputStream(uri)" in source
+    assert "Clock.schedule_once(" in source
+    assert "android_storage.read_uri_bytes" in source
+    assert "android_storage.write_uri_bytes" in source
+    assert "resolver.openInputStream(uri)" in storage
+    assert "resolver.openOutputStream(uri)" in storage

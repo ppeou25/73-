@@ -3,7 +3,7 @@ name: Build 73ML Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'fix/android-saf-callback']
     paths:
       - '73ML_Mobile_Android/**'
       - '.github/workflows/android.yml'
@@ -121,7 +121,7 @@ jobs:
       - name: Verify source and core tests
         run: |
           python -m py_compile main.py mobile_core.py
-          pytest -q tests/test_core.py
+          pytest -q tests
 
       - name: Build debug APK
         shell: bash
