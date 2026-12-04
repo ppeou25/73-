@@ -9,11 +9,18 @@ if [[ ! -d "$LLVM_PREBUILT" ]]; then
   exit 1
 fi
 
-# NDK r25b stores Clang runtime libraries under lib64/clang, while the
-# current python-for-android libthorvg recipe searches lib/clang.
-# Provide a compatibility alias without copying or modifying NDK binaries.
-if [[ ! -e "$LLVM_PREBUILT/lib" && -d "$LLVM_PREBUILT/lib64" ]]; then
-  ln -s lib64 "$LLVM_PREBUILT/lib"
+# Some NDK releases keep Clang runtime libraries under lib64/clang,
+# while python-for-android's libthorvg recipe searches lib/clang.
+# Mirror only the libomp.so paths with symlinks; do not copy or alter NDK binaries.
+if [[ -d "$LLVM_PREBUILT/lib64/clang" ]]; then
+  while IFS= read -r source; do
+    relative_path="${source#${LLVM_PREBUILT}/lib64/}"
+    target="$LLVM_PREBUILT/lib/$relative_path"
+    mkdir -p "$(dirname "$target")"
+    if [[ ! -e "$target" && ! -L "$target" ]]; then
+      ln -s "$source" "$target"
+    fi
+  done < <(find "$LLVM_PREBUILT/lib64/clang" -type f -path '*/lib/linux/*/libomp.so')
 fi
 
 for arch in aarch64 arm; do
