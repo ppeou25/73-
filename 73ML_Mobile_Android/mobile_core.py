@@ -9988,7 +9988,8 @@ class SaveModel:
         # 预先计算游戏上限和同位置模板，避免在每名签入球员循环中重复扫描6109条世界记录。
         caps = self.observed_game_maxima()
         template_players = self.players()
-        template_cache = {pos: self._template_for_signing(pos, template_players) for pos in POSITIONS}        for c in candidates:
+        template_cache = {pos: self._template_for_signing(pos, template_players) for pos in POSITIONS}
+        for c in candidates:
             card = int(c["card"])
             if str(card) in existing:
                 continue
