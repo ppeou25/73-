@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "73ML_Mobile_Android/**"
+      - "73ML_SaveEditor_Android_移植工程.zip"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -16,16 +16,31 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify Android source
+      - name: Extract Android project archive
         shell: bash
         run: |
-          required=(73ML_Mobile_Android/main.py 73ML_Mobile_Android/mobile_core.py 73ML_Mobile_Android/buildozer.spec 73ML_Mobile_Android/tests/test_core.py)
+          if [[ ! -s "73ML_SaveEditor_Android_移植工程.zip" ]]; then
+            echo "::error::Upload 73ML_SaveEditor_Android_移植工程.zip to the repository root first."
+            exit 1
+          fi
+          unzip -o "73ML_SaveEditor_Android_移植工程.zip" -d .
+
+      - name: Verify Android source files
+        shell: bash
+        run: |
+          required=(
+            73ML_Mobile_Android/main.py
+            73ML_Mobile_Android/mobile_core.py
+            73ML_Mobile_Android/buildozer.spec
+            73ML_Mobile_Android/ci/prepare_android_ndk.sh
+            73ML_Mobile_Android/tests/test_core.py
+          )
           for file in "${required[@]}"; do
             if [[ ! -s "$file" ]]; then
-              echo "::error::Missing required Android source file: $file"
+              echo "::error::Missing required file: $file"
               exit 1
             fi
           done
@@ -41,16 +56,18 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Install Linux dependencies
+      - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf automake libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev libltdl-dev
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK and NDK
+      - name: Install Android platform and NDK
         shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null
@@ -60,28 +77,19 @@ jobs:
           echo "ANDROIDAPI=35" >> "$GITHUB_ENV"
           echo "ANDROIDMINAPI=24" >> "$GITHUB_ENV"
 
-      - name: Install Buildozer
+      - name: Install Buildozer and test project
+        working-directory: 73ML_Mobile_Android
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install "buildozer==1.6.0" "Cython==0.29.36" pytest
-
-      - name: Verify Python source and core tests
-        working-directory: 73ML_Mobile_Android
-        run: |
           python -m py_compile main.py mobile_core.py
           pytest -q tests/test_core.py
 
-      - name: Set Android minimum API to 24
+      - name: Prepare NDK compatibility path
         working-directory: 73ML_Mobile_Android
-        run: |
-          sed -i 's/^android.minapi = .*/android.minapi = 24/' buildozer.spec
-          if grep -q '^android.ndk_api =' buildozer.spec; then
-            sed -i 's/^android.ndk_api = .*/android.ndk_api = 24/' buildozer.spec
-          else
-            sed -i '/^android.minapi = /a android.ndk_api = 24' buildozer.spec
-          fi
+        run: bash ci/prepare_android_ndk.sh
 
-      - name: Build debug APK
+      - name: Build debug APK for ARM64 and ARMv7
         working-directory: 73ML_Mobile_Android
         shell: bash
         run: |
