@@ -79,6 +79,11 @@ jobs:
         run: |
           export ANDROIDNDK="$ANDROID_HOME/ndk/25.2.9519653"
           bash ./ci/prepare_android_ndk.sh
+          # Buildozer otherwise downloads a separate NDK under ~/.buildozer,
+          # while the compatibility links above were created in the SDK NDK.
+          # Point Buildozer at the already-prepared SDK NDK.
+          sed -i "/^\\[app\\]$/a android.ndk_path = $ANDROIDNDK" buildozer.spec
+          grep -n "^android.ndk_path" buildozer.spec
 
       - name: Install Buildozer
         run: |
