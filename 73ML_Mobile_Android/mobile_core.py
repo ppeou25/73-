@@ -10988,7 +10988,8 @@ def build_new_save_model(config):
     original_rows = gp_table["rows"]
     template_rows = [r for r in original_rows if isinstance(r, list) and r and str(r[0]) not in set(map(str, card_ids))]
     if not template_rows:
-        raise ValueError("没有可用的球员卡结构模板，无法生成新阵容")    template_row_ids = {str(r[0]) for r in template_rows}
+        raise ValueError("没有可用的球员卡结构模板，无法生成新阵容")
+    template_row_ids = {str(r[0]) for r in template_rows}
     gp_table["rows"] = template_rows
 
     squads_table = model.data["tables"].get("squads")
