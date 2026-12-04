@@ -2,6 +2,11 @@ name: Build 73ML Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "73ML_Mobile_Android/**"
+      - ".github/workflows/android.yml"
 
 permissions:
   contents: read
@@ -14,13 +19,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify Android source is present
+      - name: Verify Android source
         shell: bash
         run: |
-          if [[ ! -f 73ML_Mobile_Android/main.py || ! -f 73ML_Mobile_Android/mobile_core.py || ! -f 73ML_Mobile_Android/buildozer.spec ]]; then
-            echo "::error::Android source is not uploaded yet. Required: 73ML_Mobile_Android/main.py, mobile_core.py and buildozer.spec"
-            exit 1
-          fi
+          required=(73ML_Mobile_Android/main.py 73ML_Mobile_Android/mobile_core.py 73ML_Mobile_Android/buildozer.spec 73ML_Mobile_Android/tests/test_core.py)
+          for file in "${required[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "::error::Missing required Android source file: $file"
+              exit 1
+            fi
+          done
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -52,13 +60,26 @@ jobs:
           echo "ANDROIDAPI=35" >> "$GITHUB_ENV"
           echo "ANDROIDMINAPI=24" >> "$GITHUB_ENV"
 
-      - name: Install Buildozer and test core
-        working-directory: 73ML_Mobile_Android
+      - name: Install Buildozer
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install "buildozer==1.6.0" "Cython==0.29.36" pytest
+
+      - name: Verify Python source and core tests
+        working-directory: 73ML_Mobile_Android
+        run: |
           python -m py_compile main.py mobile_core.py
           pytest -q tests/test_core.py
+
+      - name: Set Android minimum API to 24
+        working-directory: 73ML_Mobile_Android
+        run: |
+          sed -i 's/^android.minapi = .*/android.minapi = 24/' buildozer.spec
+          if grep -q '^android.ndk_api =' buildozer.spec; then
+            sed -i 's/^android.ndk_api = .*/android.ndk_api = 24/' buildozer.spec
+          else
+            sed -i '/^android.minapi = /a android.ndk_api = 24' buildozer.spec
+          fi
 
       - name: Build debug APK
         working-directory: 73ML_Mobile_Android
