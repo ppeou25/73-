@@ -9,6 +9,8 @@ from pathlib import Path
 from functools import partial
 
 from kivy.app import App
+from kivy.core.text import LabelBase
+from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.clock import Clock
 from kivy.metrics import dp, sp
 from kivy.core.window import Window
@@ -19,55 +21,169 @@ from kivy.uix.screenmanager import ScreenManager, Screen, NoTransition
 from kivy.uix.label import Label
 from kivy.uix.button import Button
 from kivy.uix.textinput import TextInput
-from kivy.uix.spinner import Spinner
+from kivy.uix.spinner import Spinner, SpinnerOption
 from kivy.uix.checkbox import CheckBox
 from kivy.uix.popup import Popup
 from kivy.uix.widget import Widget
 
 import mobile_core as core
 
-APP_NAME = "73ML SaveEditor Mobile"
+APP_NAME = "73ML 足球存档修改器"
 REQUEST_OPEN = 7301
 REQUEST_SAVE = 7302
 
+# 统一的深色专业界面主题
+BG = (0.035, 0.050, 0.075, 1)
+SURFACE = (0.065, 0.090, 0.130, 1)
+SURFACE_ALT = (0.085, 0.120, 0.175, 1)
+FIELD_BG = (0.095, 0.135, 0.195, 1)
+FIELD_FOCUS = (0.105, 0.165, 0.245, 1)
+TEXT = (0.92, 0.95, 0.99, 1)
+MUTED = (0.60, 0.69, 0.80, 1)
+ACCENT = (0.16, 0.43, 0.78, 1)
+BUTTON_BG = (0.13, 0.21, 0.32, 1)
 
-def _label(text, size=14, color=(0.90, 0.93, 0.98, 1), **kwargs):
-    return Label(text=str(text), font_size=sp(size), color=color,
-                 size_hint_y=None, height=dp(kwargs.pop('height', 32)),
-                 halign=kwargs.pop('halign', 'left'), valign='middle', **kwargs)
+# Noto Sans SC 随 APK 一起打包；同时兼容部分安卓系统字体路径。
+_FONT_CANDIDATES = (
+    Path(__file__).resolve().parent / "assets" / "fonts" / "NotoSansSC.ttf",
+    Path("/system/fonts/NotoSansCJK-Regular.ttc"),
+    Path("/system/fonts/NotoSansSC-Regular.otf"),
+    Path("/system/fonts/DroidSansFallback.ttf"),
+)
+UI_FONT = "Roboto"
+for _font_path in _FONT_CANDIDATES:
+    if _font_path.is_file():
+        try:
+            LabelBase.register(name="73MLCJK", fn_regular=str(_font_path))
+            UI_FONT = "73MLCJK"
+            break
+        except Exception:
+            continue
 
 
-def _button(text, callback, height=44, color=(0.13, 0.35, 0.64, 1)):
-    b = Button(text=text, size_hint_y=None, height=dp(height),
-               background_normal='', background_color=color,
-               color=(1, 1, 1, 1), font_size=sp(14))
-    b.bind(on_release=lambda *_: callback())
-    return b
+def _paint_rounded(widget, color, radius=12):
+    with widget.canvas.before:
+        fill = Color(*color)
+        shape = RoundedRectangle(pos=widget.pos, size=widget.size,
+                                 radius=[dp(radius)] * 4)
+    def sync(*_):
+        shape.pos = widget.pos
+        shape.size = widget.size
+    widget.bind(pos=sync, size=sync)
+    return fill, shape
 
 
-def _field(hint, text='', multiline=False, height=42, input_filter=None):
-    return TextInput(text=str(text), hint_text=hint, multiline=multiline,
-                     size_hint_y=None, height=dp(height), padding=(dp(10), dp(9)),
-                     font_size=sp(14), input_filter=input_filter,
-                     background_normal='', background_active='',
-                     background_color=(0.12, 0.15, 0.20, 1),
-                     foreground_color=(0.95, 0.97, 1, 1), cursor_color=(0.3, 0.7, 1, 1))
+class SurfaceButton(Button):
+    def __init__(self, surface_color=BUTTON_BG, **kwargs):
+        self._surface_color = surface_color
+        super().__init__(**kwargs)
+        self.background_normal = ""
+        self.background_down = ""
+        self.background_color = (0, 0, 0, 0)
+        self.border = (0, 0, 0, 0)
+        self.font_name = UI_FONT
+        self.color = TEXT
+        self.padding = (dp(12), dp(8))
+        with self.canvas.before:
+            self._shape_color = Color(*self._surface_color)
+            self._shape = RoundedRectangle(pos=self.pos, size=self.size,
+                                           radius=[dp(11)] * 4)
+        self.bind(pos=self._sync_shape, size=self._sync_shape, state=self._sync_shape)
+
+    def _sync_shape(self, *_):
+        self._shape.pos = self.pos
+        self._shape.size = self.size
+        if self.state == "down":
+            self._shape_color.rgba = tuple(max(0, c * 0.78) for c in self._surface_color[:3]) + (1,)
+        else:
+            self._shape_color.rgba = self._surface_color
+
+    def set_surface_color(self, color):
+        self._surface_color = color
+        self._sync_shape()
+
+
+class SurfaceTextInput(TextInput):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.background_normal = ""
+        self.background_active = ""
+        self.background_color = (0, 0, 0, 0)
+        self.font_name = UI_FONT
+        self.foreground_color = TEXT
+        self.hint_text_color = MUTED
+        self.cursor_color = (0.38, 0.72, 1, 1)
+        self.selection_color = (0.16, 0.43, 0.78, 0.45)
+        with self.canvas.before:
+            self._field_color = Color(*FIELD_BG)
+            self._field_shape = RoundedRectangle(pos=self.pos, size=self.size,
+                                                 radius=[dp(10)] * 4)
+        self.bind(pos=self._sync_field, size=self._sync_field, focus=self._sync_field)
+
+    def _sync_field(self, *_):
+        self._field_shape.pos = self.pos
+        self._field_shape.size = self.size
+        self._field_color.rgba = FIELD_FOCUS if self.focus else FIELD_BG
+
+
+class CJKSpinnerOption(SpinnerOption):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.font_name = UI_FONT
+        self.font_size = sp(13)
+        self.color = TEXT
+        self.background_normal = ""
+        self.background_color = BUTTON_BG
+
+
+def _label(text, size=14, color=TEXT, **kwargs):
+    height = kwargs.pop("height", 34)
+    halign = kwargs.pop("halign", "left")
+    valign = kwargs.pop("valign", "middle")
+    bold = kwargs.pop("bold", size >= 17)
+    label = Label(text=str(text), font_name=UI_FONT, font_size=sp(size), color=color,
+                  size_hint_y=None, height=dp(height), halign=halign,
+                  valign=valign, bold=bold, **kwargs)
+    label.bind(width=lambda instance, width: setattr(
+        instance, "text_size", (max(dp(1), width - dp(6)), None)))
+    return label
+
+
+def _button(text, callback, height=46, color=BUTTON_BG):
+    button = SurfaceButton(text=text, surface_color=color, size_hint_y=None,
+                           height=dp(height), font_size=sp(13), font_name=UI_FONT)
+    button.bind(on_release=lambda *_: callback())
+    return button
+
+
+def _field(hint, text="", multiline=False, height=48, input_filter=None):
+    return SurfaceTextInput(text=str(text), hint_text=hint, multiline=multiline,
+                            size_hint_y=None, height=dp(height),
+                            padding=(dp(13), dp(11)), font_size=sp(14),
+                            input_filter=input_filter)
 
 
 class ScrollColumn(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation='vertical', spacing=dp(7), padding=dp(10), **kwargs)
+        super().__init__(orientation="vertical", spacing=dp(10),
+                         padding=(dp(10), dp(10), dp(10), dp(18)), **kwargs)
         self.size_hint_y = None
-        self.bind(minimum_height=self.setter('height'))
+        self.bind(minimum_height=self.setter("height"))
 
 
 class BaseScreen(Screen):
     def __init__(self, app, name, title, **kwargs):
         super().__init__(name=name, **kwargs)
         self.app = app
-        root = BoxLayout(orientation='vertical', spacing=dp(6))
-        root.add_widget(_label(title, 19, height=42))
-        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(5))
+        root = BoxLayout(orientation="vertical", spacing=dp(6),
+                         padding=(dp(8), dp(5), dp(8), dp(5)))
+        _paint_rounded(root, SURFACE, 14)
+        title_bar = BoxLayout(size_hint_y=None, height=dp(48),
+                              padding=(dp(8), 0), spacing=dp(8))
+        title_bar.add_widget(_label(title, 19, TEXT, height=44, bold=True))
+        root.add_widget(title_bar)
+        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3),
+                                 scroll_type=["bars", "content"])
         self.body = ScrollColumn(size_hint_y=None)
         self.scroll.add_widget(self.body)
         root.add_widget(self.scroll)
@@ -76,21 +192,26 @@ class BaseScreen(Screen):
     def clear(self):
         self.body.clear_widgets()
 
-    def add_label(self, text, size=14, color=(0.85, 0.88, 0.93, 1), height=32):
-        self.body.add_widget(_label(text, size, color, height=height))
+    def add_label(self, text, size=14, color=MUTED, height=32):
+        self.body.add_widget(_label(text, size, color, height=height,
+                                    bold=size >= 17))
 
-    def add_button(self, text, cb, height=44):
-        self.body.add_widget(_button(text, cb, height))
+    def add_button(self, text, cb, height=48):
+        primary_words = ("创建", "导出", "应用", "强化", "最大化", "签入", "记录", "保存")
+        color = ACCENT if any(word in str(text) for word in primary_words) else BUTTON_BG
+        self.body.add_widget(_button(text, cb, height, color=color))
 
-    def add_field(self, hint, text='', **kwargs):
+    def add_field(self, hint, text="", **kwargs):
         w = _field(hint, text, **kwargs)
         self.body.add_widget(w)
         return w
 
-    def add_spinner(self, values, text, cb=None, height=44):
-        s = Spinner(text=text, values=list(values), size_hint_y=None, height=dp(height),
-                    background_normal='', background_color=(0.16, 0.22, 0.31, 1),
-                    color=(1, 1, 1, 1), font_size=sp(14))
+    def add_spinner(self, values, text, cb=None, height=46):
+        s = Spinner(text=text, values=list(values), size_hint_y=None,
+                    height=dp(height), background_normal="",
+                    background_color=BUTTON_BG, color=TEXT,
+                    font_name=UI_FONT, font_size=sp(13),
+                    option_cls=CJKSpinnerOption)
         if cb:
             s.bind(text=lambda _, v: cb(v))
         self.body.add_widget(s)
@@ -100,7 +221,7 @@ class BaseScreen(Screen):
 class MobileEditor(App):
     def build(self):
         self.title = APP_NAME
-        Window.clearcolor = (0.055, 0.07, 0.095, 1)
+        Window.clearcolor = BG
         self.model = None
         self.player_selection = set()
         self.catalog_model = None
@@ -112,42 +233,83 @@ class MobileEditor(App):
         self._activity_bound = False
         self._pending_export_model = None
         self._pending_export_local = None
-        self._status = '请打开存档或创建新存档'
+        self._status = "请打开存档或创建新存档"
         self.sm = ScreenManager(transition=NoTransition())
         self.screens = {}
         for name, title in [
-            ('home', '存档概览'), ('players', '球员编辑'), ('skills', '技巧编辑'),
-            ('signing', '签约球员'), ('finance', '转会资金 / 财务'), ('season', '赛季积分 / 荣誉'),
-            ('coaches', '教练卡'), ('squads', '阵容 / 战术'), ('career', '生涯培养'),
-            ('agents', '经纪人 / 球探'), ('advanced', '全部字段 / 高级编辑'), ('create', '手动创建新存档')]:
+            ("home", "存档概览"), ("players", "球员编辑"), ("skills", "技巧编辑"),
+            ("signing", "签约球员"), ("finance", "转会资金 / 财务"), ("season", "赛季积分 / 荣誉"),
+            ("coaches", "教练卡"), ("squads", "阵容 / 战术"), ("career", "生涯培养"),
+            ("agents", "经纪人 / 球探"), ("advanced", "全部字段 / 高级编辑"), ("create", "手动创建新存档")]:
             sc = BaseScreen(self, name, title)
             self.screens[name] = sc
             self.sm.add_widget(sc)
-        root = BoxLayout(orientation='vertical', spacing=dp(5), padding=dp(6))
-        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(5))
-        header.add_widget(_label('73ML  MOBILE', 17, (0.42, 0.76, 1, 1), height=42))
-        header.add_widget(_button('打开', self.open_save, 40))
-        header.add_widget(_button('撤销', self.undo, 40))
-        header.add_widget(_button('保存', self.save_save, 40))
+
+        root = BoxLayout(orientation="vertical", spacing=dp(8),
+                         padding=(dp(10), dp(8), dp(10), dp(8)))
+        with root.canvas.before:
+            Color(*BG)
+            root_bg = Rectangle(pos=root.pos, size=root.size)
+        root.bind(pos=lambda instance, value: setattr(root_bg, "pos", value),
+                  size=lambda instance, value: setattr(root_bg, "size", value))
+
+        header = BoxLayout(size_hint_y=None, height=dp(60), spacing=dp(6),
+                           padding=(dp(10), dp(5), dp(8), dp(5)))
+        _paint_rounded(header, SURFACE, 13)
+        brand = BoxLayout(orientation="vertical", spacing=0)
+        brand.add_widget(_label("73ML", 20, ACCENT, height=27, bold=True))
+        brand.add_widget(_label("足球存档修改器 · 安卓版", 9, MUTED, height=17))
+        header.add_widget(brand)
+        for label, callback, color in [
+            ("打开", self.open_save, BUTTON_BG),
+            ("撤销", self.undo, BUTTON_BG),
+            ("保存", self.save_save, ACCENT),
+        ]:
+            action = _button(label, callback, 42, color=color)
+            action.size_hint_x = None
+            action.width = dp(56)
+            header.add_widget(action)
         root.add_widget(header)
-        nav_scroll = ScrollView(size_hint_y=None, height=dp(48), do_scroll_y=False, bar_width=0)
-        nav = BoxLayout(size_hint_x=None, spacing=dp(4), padding=(0, 0, dp(4), 0))
-        nav.bind(minimum_width=nav.setter('width'))
-        for name, title in [('home','概览'),('create','创建'),('players','球员'),('skills','技巧'),('signing','签约'),('finance','财务'),('season','赛季'),('coaches','教练'),('squads','阵容'),('career','培养'),('agents','经纪人'),('advanced','高级')]:
-            nav_button = _button(title, partial(self.go, name), 42)
+
+        nav_frame = BoxLayout(size_hint_y=None, height=dp(50), padding=dp(3))
+        _paint_rounded(nav_frame, SURFACE, 12)
+        nav_scroll = ScrollView(size_hint=(1, 1), do_scroll_y=False,
+                                do_scroll_x=True, bar_width=0)
+        nav = BoxLayout(size_hint_x=None, spacing=dp(5),
+                        padding=(dp(3), dp(2), dp(3), dp(2)))
+        nav.bind(minimum_width=nav.setter("width"))
+        self.nav_buttons = {}
+        for name, title in [
+            ("home", "概览"), ("create", "创建"), ("players", "球员"),
+            ("skills", "技巧"), ("signing", "签约"), ("finance", "财务"),
+            ("season", "赛季"), ("coaches", "教练"), ("squads", "阵容"),
+            ("career", "培养"), ("agents", "经纪人"), ("advanced", "高级")
+        ]:
+            nav_button = _button(title, partial(self.go, name), 42,
+                                 color=ACCENT if name == "home" else BUTTON_BG)
             nav_button.size_hint_x = None
-            nav_button.width = dp(76)
+            nav_button.width = dp(68)
             nav.add_widget(nav_button)
+            self.nav_buttons[name] = nav_button
         nav_scroll.add_widget(nav)
-        root.add_widget(nav_scroll)
+        nav_frame.add_widget(nav_scroll)
+        root.add_widget(nav_frame)
+
         root.add_widget(self.sm)
-        self.status_label = _label(self._status, 11, (0.65, 0.78, 0.92, 1), height=25)
-        root.add_widget(self.status_label)
+        status_bar = BoxLayout(size_hint_y=None, height=dp(30),
+                               padding=(dp(10), 0, dp(8), 0))
+        _paint_rounded(status_bar, SURFACE, 9)
+        self.status_label = _label(self._status, 11, MUTED, height=28)
+        status_bar.add_widget(self.status_label)
+        root.add_widget(status_bar)
+
         self.refresh_home()
         return root
 
     def go(self, name):
         self.sm.current = name
+        for key, button in getattr(self, "nav_buttons", {}).items():
+            button.set_surface_color(ACCENT if key == name else BUTTON_BG)
         if name == 'home': self.refresh_home()
         elif name == 'players': self.refresh_players()
         elif name == 'skills': self.refresh_skills()
@@ -166,10 +328,13 @@ class MobileEditor(App):
         self.status_label.text = self._status
 
     def toast(self, title, message):
-        content = BoxLayout(orientation='vertical', padding=dp(12), spacing=dp(10))
-        content.add_widget(_label(message, 13, height=dp(100)))
-        popup = Popup(title=title, content=content, size_hint=(.9, .42), auto_dismiss=True)
-        content.add_widget(_button('确定', popup.dismiss, 42))
+        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+        content.add_widget(_label(message, 13, MUTED, height=100))
+        popup = Popup(title=title, content=content, size_hint=(.9, .42),
+                      auto_dismiss=True, title_font=UI_FONT, title_size=sp(16),
+                      title_color=TEXT, background_color=SURFACE,
+                      separator_color=ACCENT)
+        content.add_widget(_button("确定", popup.dismiss, 44, color=ACCENT))
         popup.open()
 
     # Android Storage Access Framework. Files are copied into the private app area before parsing.
@@ -436,7 +601,7 @@ class MobileEditor(App):
         self.budget_field=sc.add_field('转会资金（百万欧元）','100')
         self.wallet_field=sc.add_field('经理钱包（欧元）','1000000',input_filter='int')
         self.rating_field=sc.add_field('经理能力 0–99','70',input_filter='int')
-        self.include_default=CheckBox(active=False,size_hint_y=None,height=dp(40));row=BoxLayout(size_hint_y=None,height=dp(40));row.add_widget(self.include_default);row.add_widget(_label('同时加入所选球队默认阵容',12,height=38));sc.body.add_widget(row)
+        self.include_default=CheckBox(active=False,size_hint_y=None,height=dp(40),color=ACCENT);row=BoxLayout(size_hint_y=None,height=dp(40));row.add_widget(self.include_default);row.add_widget(_label('同时加入所选球队默认阵容',12,height=38));sc.body.add_widget(row)
         self.club_spinner=sc.add_spinner(self.club_labels,self.club_labels[0],self._set_create_club)
         self.create_search=sc.add_field('搜索当前俱乐部球员','')
         self.create_search.bind(text=lambda *_:self._render_create_players())
@@ -444,7 +609,7 @@ class MobileEditor(App):
         sc.add_button('勾选 / 取消当前俱乐部全部球员',self.toggle_current_club)
         self.create_player_list=GridLayout(cols=1,spacing=dp(2),size_hint_y=None);self.create_player_list.bind(minimum_height=self.create_player_list.setter('height'))
         list_scroll=ScrollView(size_hint_y=None,height=dp(330));list_scroll.add_widget(self.create_player_list);sc.body.add_widget(list_scroll)
-        self.custom_players_field=sc.add_field('自定义球员（每行：姓名,位置,年龄,总评,CA,PA,号码）','',multiline=True,height=dp(110))
+        self.custom_players_field=sc.add_field('自定义球员（每行：姓名,位置,年龄,总评,CA,PA,号码）','',multiline=True,height=110)
         sc.add_button('创建存档并导出 .imlsave',self.create_save)
         self._render_create_players()
 

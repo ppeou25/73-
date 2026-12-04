@@ -23,6 +23,21 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Download bundled Simplified Chinese font
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/fonts
+          curl -fL --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf" \
+            -o assets/fonts/NotoSansSC.ttf
+          curl -fL --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt" \
+            -o assets/fonts/OFL.txt
+          test -s assets/fonts/NotoSansSC.ttf
+          test -s assets/fonts/OFL.txt
+          echo "Downloaded Noto Sans SC ($(stat -c%s assets/fonts/NotoSansSC.ttf) bytes)"
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
